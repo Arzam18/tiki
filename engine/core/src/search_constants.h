@@ -1,12 +1,10 @@
 #ifndef TIKI_SEARCH_CONSTANTS_H
 #define TIKI_SEARCH_CONSTANTS_H
-
 #include "types.h"
 
 /* Move ordering of captures by [attacker][victim]: most valuable victim, least valuable attacker
  * (search_constants.c), within MVV_LVA_MIN..MVV_LVA_MAX. */
 extern const int mvv_lva[12][12];
-
 /**
  * Late move reductions by [depth][move number] (1-based, the move being searched), in 1/PLY_GRAIN ply:
  * quiet moves PLY_GRAIN * (LMR_QUIET_BIAS + LMR_QUIET_SCALE * ln(depth) * ln(move)) / 1000, captures and
@@ -16,7 +14,6 @@ extern const int mvv_lva[12][12];
 extern int16_t lmr_quiet_table[64][64];
 extern int16_t lmr_capture_table[64][64];
 void init_lmr_table();
-
 #define INF 900000
 #define MATE_VALUE 890000
 #define MATE_SCORE 880000
@@ -26,7 +23,6 @@ void init_lmr_table();
  * (transposition.h) and pruning leaves them alone (is_mate_score). */
 #define TB_WIN_SCORE (MATE_SCORE - 1000)
 #define TB_WIN_MIN (TB_WIN_SCORE - MAX_PLY)   /* The lowest tablebase win, and so the lowest decisive score. */
-
 #define MAX_MOVES 1024           /* Maximum number of moves in the game.                                     */
 #define MAX_PLY 64               /* Maximum ply we can search.                                               */
 #define MAX_SEARCH_DEPTH 32      /* Iterative deepening limit when no depth is given (e.g. 'go infinite').   */
@@ -66,7 +62,7 @@ void init_lmr_table();
 #define CONT_MALUS_LIMIT 2065
 #define HIST_SCORE_DIFF_MAX 154  /* score_diff = min(score - beta, this) cp (256).                           */
 #define CONT_UPDATE_WEIGHT_2 1014 /* Continuation updates 2, 3, 4 and 6 plies back x this / 1024 (1 back:   */
-#define CONT_UPDATE_WEIGHT_3 300  /* x 1; 5 back: not updated).                                              */
+#define CONT_UPDATE_WEIGHT_3 300  /* x 1; 5 back: not updated).                                               */
 #define CONT_UPDATE_WEIGHT_4 978
 #define CONT_UPDATE_WEIGHT_6 978
 #define PRIOR_CMH_CAP 1200       /* A node that fails low: the quiet move that led to it gains               */
@@ -90,28 +86,26 @@ void init_lmr_table();
 #define LMR_QUIET_BIAS 553
 #define LMR_CAPTURE_SCALE 420
 #define LMR_CAPTURE_BIAS 673
-#define LMR_QUIET_NON_PV 240     /* Quiet: more at a non-PV node...                                          */
-#define LMR_QUIET_TT_CAPTURE 1168 /* ...more when the TT move is a capture or promotion...                   */
+#define LMR_QUIET_NON_PV 240     /* Quiet: more at a non-PV node...                                            */
+#define LMR_QUIET_TT_CAPTURE 1168 /* ...more when the TT move is a capture or promotion...                  */
 #define LMR_QUIET_REFUTATION 2688 /* ...less for the killer and the counter move...                          */
 #define LMR_QUIET_CUT_NODE 2928  /* ...more at an expected cut node...                                       */
-#define LMR_QUIET_NOT_IMPROVING 608 /* ...more when not improving...                                         */
-#define LMR_QUIET_CHECK 1136     /* ...less when it gives check...                                           */
+#define LMR_QUIET_NOT_IMPROVING 608 /* ...more when not improving...                                          */
+#define LMR_QUIET_CHECK 1136     /* ...less when it gives check...                                            */
 #define LMR_STAT_OFFSET 6877     /* ...and -(stat + offset) / div (stat: quiet_stat).                        */
 #define LMR_STAT_DIV 15
 #define LMR_CAPTURE_WINNING 1008 /* Capture (or promotion): less when it wins (attacker below victim)...     */
-#define LMR_CAPTURE_BAD (-192)   /* ...plus this when it loses (see_ge_ref)...                               */
-#define LMR_CAPTURE_CUT_NODE 1296 /* ...more at an expected cut node...                                      */
+#define LMR_CAPTURE_BAD (-192)   /* ...plus this when it loses (see_ge_ref)...                                */
+#define LMR_CAPTURE_CUT_NODE 1296 /* ...more at an expected cut node...                                       */
 #define LMR_CAPTURE_NOT_IMPROVING (-288) /* ...plus this when not improving...                               */
-#define LMR_CAPTURE_CHECK (-64)  /* ...less this when it gives check.                                        */
-#define LMR_TT_DEPTH 208         /* Both: less when the TT entry is at least as deep as the node.            */
+#define LMR_CAPTURE_CHECK (-64)  /* ...less this when it gives check.                                         */
+#define LMR_TT_DEPTH 208         /* Both: less when the TT entry is at least as deep as the node.             */
 #define LMR_CORRECTION 17        /* Both: less by this per cp of the node's correction (its size: where the  */
                                  /* network has been wrong, reduce less). Up to CORR_MAX * this, ~1 ply.     */
 #define LMR_DEEPER_MARGIN 51     /* A reduced move that beats alpha is re-searched a ply deeper when it      */
-                                 /* also beats the best score by more than this (cp; 85)...                  */
 #define LMR_SHALLOWER_PER_PLY 6  /* ...a ply shallower when it's below best + new depth * this / 10 cp (1 per */
-                                 /* ply), and at full depth only if that's deeper than the reduced search.   */
-#define PV_TT_MOVE_MIN_ROOT_DEPTH 8 /* PV: the TT move isn't searched in qsearch past this root depth.       */
-#define ALPHA_IMPROVEMENT_MIN_DEPTH 2 /* After alpha is raised, the node's depth less 1 when above this.     */
+#define PV_TT_MOVE_MIN_ROOT_DEPTH 8 /* PV: the TT move isn't searched in qsearch past this root depth.        */
+#define ALPHA_IMPROVEMENT_MIN_DEPTH 2 /* After alpha is raised, the node's depth less 1 when above this.    */
 /* Move loop pruning, before the move is made (negamax). lmr_depth: depth less the quiet table's reduction. */
 #define LMP_BASE 4               /* Late move pruning: quiets after base + d^2 (improving) or base + d^2/2,  */
 #define LMP_PV_SCALE 2           /* d = depth + this at PV nodes.                                            */
@@ -135,39 +129,40 @@ void init_lmr_table();
 #define CORR_DEPTH_MAX 8         /* ...weighted by min(depth, this)...                                       */
 #define CORR_RATE 32             /* ...the correction moving by 2 * error * weight / this per update.        */
 #define IIR_MIN_DEPTH 4          /* Internal iterative reduction (no TT move) from this depth.               */
-#define ASPIRATION_WINDOW 25     /* Initial half-width of the root window around the previous score...       */
-#define ASPIRATION_MAX_DELTA 1000 /* ...doubled on each fail, full window once it's wider than this.         */
-#define ASPIRATION_MIN_DEPTH 4   /* Shallower depths use the full window, their scores are less stable.      */
-#define MAX_CAPTURES_PENALISED 32 /* Captures remembered per node for the capture history malus.             */
+#define ASPIRATION_WINDOW 25     /* Initial half-width of the root window around the previous score...      */
+#define ASPIRATION_MAX_DELTA 1000 /* ...doubled on each fail, full window once it's wider than this.        */
+#define ASPIRATION_MIN_DEPTH 4   /* Shallower depths use the full window, their scores are less stable.     */
+#define MAX_CAPTURES_PENALISED 32 /* Captures remembered per node for the capture history malus.            */
 #define CAPTURE_HISTORY_MAX 7000 /* Capture history stays within +-this...                                   */
-#define CAPTURE_HIST_BONUS_SCALE 16 /* ...updated by min(scale * depth^2, max) (capture_history_bonus).    */
+#define CAPTURE_HIST_BONUS_SCALE 16 /* ...updated by min(scale * depth^2, max) (capture_history_bonus).     */
 #define CAPTURE_HIST_BONUS_MAX 1600
 #define CAPTURE_HISTORY_DIVISOR 32 /* ...and moves a capture's ordering score by history / this (+-218, about */
                                    /* two victims in MVV-LVA, whose victims are 100 apart).                  */
 #define QS_FUTILITY_MARGIN 46    /* Qsearch (quiescence_node): futility over the stand pat (cp)...           */
 #define QS_MOVE_COUNT 3          /* ...moves searched before the rest are skipped...                         */
 #define QS_STAND_PAT_BLEND 519   /* ...a stand pat at or above beta, and a best score above beta, returned  */
-#define QS_FAIL_HIGH_BLEND 540   /* this / 1024 of the way towards beta...                                   */
+#define QS_FAIL_HIGH_BLEND 540   /* this / 1024 of the way towards beta...                                    */
 #define QS_TT_HALFMOVE_LIMIT 80  /* ...TT cutoffs while the fifty-move counter is below this.               */
+#define FIFTY_MOVE_EVAL_SCALE 100 /* Scale static evaluation to zero over the 100 half-moves of the rule. */
 #define RFP_MAX_DEPTH 6          /* Reverse futility pruning up to this depth, when static eval - margin     */
 #define RFP_MARGIN 50            /* >= beta (rfp_margin): margin * depth, less RFP_IMPROVING when the        */
 #define RFP_IMPROVING 87         /* position is improving and the opponent can't win material, less          */
 #define RFP_OPP_WORSENING 19     /* RFP_OPP_WORSENING when the opponent's last move cost them (the two       */
 #define RFP_OPP_WORSENING_MARGIN 45 /* sides' network evals sum to more than this), less RFP_NO_TT * depth   */
 #define RFP_NO_TT 16             /* without a TT entry, at least RFP_MIN_MARGIN (all cp). The pruned node    */
-#define RFP_MIN_MARGIN 10        /* returns the static eval moved RFP_BETA_BLEND / 1024 of the way to beta.  */
-#define RFP_BETA_BLEND 525       /* The margins are scaled to net 11-21's eval; re-measure for a new net.    */
-#define PROBCUT_MIN_DEPTH 5      /* ProbCut from this depth: a capture that still beats beta + margin...     */
-#define PROBCUT_MARGIN 200       /* ...(this much less when the position is improving)...                    */
+#define RFP_MIN_MARGIN 10        /* returns the static eval moved RFP_BETA_BLEND / 1024 of the way to beta. */
+#define RFP_BETA_BLEND 525       /* The margins are scaled to net 11-21's eval; re-measure for a new net.  */
+#define PROBCUT_MIN_DEPTH 5      /* ProbCut from this depth: a capture that still beats beta + margin... */
+#define PROBCUT_MARGIN 200       /* ...(this much less when the position is improving)...                  */
 #define PROBCUT_IMPROVING 50
-#define PROBCUT_REDUCTION 4      /* ...in a search this much shallower cuts the node off (can_probcut).      */
+#define PROBCUT_REDUCTION 4      /* ...in a search this much shallower cuts the node off (can_probcut).    */
 /* The depth a ProbCut cutoff is worth in the TT: the reduced search plus the move made before it. */
 #define PROBCUT_TT_DEPTH(depth) ((depth) - PROBCUT_REDUCTION + 1)
 /* Singular extension (singular_margin_ref, singular_beta, singular_depth, singular_extension). */
-#define SE_MIN_DEPTH 3           /* From this depth, with a lower-bound or exact TT entry at most...         */
-#define SE_TT_DEPTH_MARGIN 3     /* ...this much shallower than the node.                                    */
-#define SE_EXACT_MUL 48          /* The margin in margin units: depth, or (depth * this + 127) / 128 for an  */
-                                 /* exact entry...                                                           */
+#define SE_MIN_DEPTH 3           /* From this depth, with a lower-bound or exact TT entry at most...        */
+#define SE_TT_DEPTH_MARGIN 3     /* ...this much shallower than the node.                                   */
+#define SE_EXACT_MUL 48          /* The margin in margin units: depth, or (depth * this + 127) / 128 for an */
+                                 /* exact entry...                                                          */
 #define SE_MARGIN_SCALE 6        /* ...each this / 10 cp (a unit, not tuned).                                */
 #define SE_DEPTH_MUL 59          /* The search without the TT move at max(1, (mul * depth - sub) / 128).    */
 #define SE_DEPTH_SUB 215
@@ -176,11 +171,10 @@ void init_lmr_table();
 #define SE_PV_BONUS 1536         /* ...below ply 2 * root depth.                                             */
 #define SE_FAIL_HIGH_NEG 2       /* Not singular: the TT move this many plies shallower (one more outside    */
                                  /* the PV) when its TT score is at or above beta...                         */
-#define SE_CUT_NODE_NEG 2        /* ...this many at a cut node...                                            */
+#define SE_CUT_NODE_NEG 2        /* ...this many at a cut node...                                              */
 #define SE_TT_ALPHA_NEG 1        /* ...this many when its TT score is at or below alpha.                     */
 #define SE_SHUFFLE_MIN_FIFTY 10  /* No singular test for a shuffling TT move (is_shuffling): at least this   */
-#define SE_SHUFFLE_MIN_PLY 4     /* many plies without a capture or pawn move, from this ply.               */
-
+#define SE_SHUFFLE_MIN_PLY 4     /* many plies without a capture or pawn move, from this ply.                */
 /* Move ordering (score_move), highest first. Each category is an offset, the bands mustn't overlap. */
 #define TT_MOVE_SCORE 1000000000 /* The TT move...                                                           */
 #define PV_MOVE_SCORE 900000000  /* ...the PV move while following the PV...                                 */
@@ -190,14 +184,13 @@ void init_lmr_table();
 #define KILLER_SCORE 100000000   /* ...the killer, the counter move...                                       */
 #define COUNTER_SCORE (KILLER_SCORE - 1)
 #define QUIET_SCORE_SPAN 1000000 /* ...quiet moves (quiet_order_score, within +-this)...                     */
-#define BAD_CAPTURE_SCORE (-20000000) /* ...losing captures (SEE < 0)...                                     */
+#define BAD_CAPTURE_SCORE (-20000000) /* ...losing captures (SEE < 0)...                                      */
 #define UNDERPROMOTION_KNIGHT (-30000000) /* ...then underpromotions: their quiet score plus these.          */
 #define UNDERPROMOTION_OTHER (-40000000)
-#define MVV_LVA_MIN 100          /* The range of mvv_lva (search_constants.c).                  */
+#define MVV_LVA_MIN 100          /* The range of mvv_lva (search_constants.c).                              */
 #define MVV_LVA_MAX 605
-
 #define CAPTURE_HISTORY_SPAN (CAPTURE_HISTORY_MAX / CAPTURE_HISTORY_DIVISOR)
-/* The asserts hold for every divisor a tuning run can set (tune.c, at least this). */
+/* The asserts hold for every divisor a tuning run can set (tune.h, at least this). */
 #define CAPTURE_HISTORY_DIVISOR_MIN 8
 #define CAPTURE_HISTORY_SPAN_MAX (CAPTURE_HISTORY_MAX / CAPTURE_HISTORY_DIVISOR_MIN)
 static_assert(CAPTURE_SCORE + MVV_LVA_MAX + CAPTURE_HISTORY_SPAN_MAX < PV_MOVE_SCORE && PV_MOVE_SCORE < TT_MOVE_SCORE,
@@ -210,7 +203,6 @@ static_assert(BAD_CAPTURE_SCORE + MVV_LVA_MAX + CAPTURE_HISTORY_SPAN_MAX < -QUIE
               "losing captures under every quiet move");
 static_assert(UNDERPROMOTION_KNIGHT + QUIET_SCORE_SPAN < BAD_CAPTURE_SCORE - CAPTURE_HISTORY_SPAN_MAX,
               "underpromotions last");
-
 /* Built with TIKI_TUNE, the tunable constants above become variables set by UCI options (tune.h). */
 #include "tune.h"
 #endif
