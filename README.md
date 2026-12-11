@@ -33,7 +33,7 @@ The accumulator's halves are multiplied pairwise into 768 inputs for two small h
   extensions, and a shared bucketed transposition table with Lazy SMP.
 - **Tablebases:** Syzygy probing in the search and at the root (through Fathom).
 - **Evaluation:** NNUE with incremental, lazy accumulator updates, a refresh cache per king square, and SIMD
-  code for each CPU level (SSE2 to AVX-512 VNNI).
+  code for x86 (SSE2 to AVX-512 VNNI) and ARM64 (NEON, with an optional DotProd/SDOT build).
 - **Time management:** soft and hard limits, scaled by how stable the best move is and by a falling score.
 - **Move generation:** bitboards with PEXT or magic lookups, tested against 6K+ perft positions.
 
@@ -54,7 +54,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTIKI_EMBED_NETWORK=ON
 cmake --build build && (cd build && ctest -LE slow)
 ```
 
-Options, Windows, and releases: [docs/building.md](docs/building.md).
+Options, Android ARM64 builds, Windows, and releases: [docs/building.md](docs/building.md).
 
 ## Usage
 
