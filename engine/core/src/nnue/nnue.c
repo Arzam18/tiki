@@ -63,23 +63,22 @@ int nnue_active_features(const board_t* board, colour perspective, int* features
 
 /* Feature transformer weights, 64 byte aligned like the rest of the network (see nnue.h). */
 #define NNUE_FT_BYTES ((size_t) NNUE_INPUTS * NNUE_HIDDEN * sizeof(int16_t))
-static_assert(NNUE_FT_BYTES % 64 == 0, "aligned_alloc needs a multiple of the alignment");
 
 /* The layer stacks' weights, on the heap like the feature transformer (not in nnue_network_t, which
  * nnue_load_memory builds on the stack): the first hidden layer's (384 KB), the skip units' (96 KB) and the
  * second hidden layer's (32 KB). */
 #define NNUE_L1_COUNT ((size_t) NNUE_OUTPUT_BUCKETS * NNUE_L1 * NNUE_L1_INPUTS)
-static_assert(NNUE_L1_COUNT % 64 == 0, "aligned_alloc needs a multiple of the alignment");
 #define NNUE_SKIP_COUNT ((size_t) NNUE_OUTPUT_BUCKETS * NNUE_SKIP_UNITS * NNUE_HIDDEN)
-static_assert(NNUE_SKIP_COUNT * sizeof(int16_t) % 64 == 0, "aligned_alloc needs a multiple of the alignment");
 #define NNUE_L2_COUNT ((size_t) NNUE_OUTPUT_BUCKETS * NNUE_L2 * NNUE_L2_INPUTS)
-static_assert(NNUE_L2_COUNT % 64 == 0, "aligned_alloc needs a multiple of the alignment");
 
 static void* allocate_aligned(size_t bytes) {
 #if defined(_WIN32)
     return _aligned_malloc(bytes, 64);
 #else
-    return aligned_alloc(64, bytes);
+    /* posix_memalign is available on Android API 24; aligned_alloc is API 28+. */
+    void* pointer = NULL;
+    if (posix_memalign(&pointer, 64, bytes) != 0) return NULL;
+    return pointer;
 #endif
 }
 
