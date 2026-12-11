@@ -1,0 +1,200 @@
+name: Build Tiki Android ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'engine/CMakeLists.txt'
+      - 'engine/core/src/nnue/nnue.c'
+      - 'engine/core/src/nnue/nnue.h'
+      - 'scripts/ensure-tiki-network-v9.sh'
+      - 'docs/building.md'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  host-validation:
+    name: Host build, tests, and NNUE verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      network_file: ${{ steps.network.outputs.network_file }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Ensure a complete Tiki v9 network
+        id: network
+        run: bash scripts/ensure-tiki-network-v9.sh
+
+      - name: Configure host scalar validation build
+        run: >-
+          cmake -S . -B build-host -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DTIKI_ARCH=general-64
+          -DTIKI_EMBED_NETWORK=ON
+          -DTIKI_EMBED_NETWORK_FILE="${GITHUB_WORKSPACE}/models/${{ steps.network.outputs.network_file }}"
+          -DTIKI_BUILD_TESTS=ON
+          -DTIKI_BUILD_BENCHMARKS=OFF
+
+      - name: Build host engine and unit tests
+        run: cmake --build build-host --parallel 2
+
+      - name: Run host tests
+        run: ctest --test-dir build-host -LE slow --output-on-failure
+
+      - name: Verify host UCI and reference bench
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=build-host/engine/app/tiki
+          printf 'uci\nisready\nquit\n' | "$BIN" | tee host-uci.txt
+          grep -q '^uciok' host-uci.txt
+          grep -q '^readyok' host-uci.txt
+          "$BIN" bench 12 | tee host-bench.txt
+          grep -q 'Nodes searched' host-bench.txt
+
+      - name: Share verified NNUE network with Android matrix jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiki-network-v9
+          path: models/${{ steps.network.outputs.network_file }}
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: Android Bionic ARM64 (${{ matrix.variant }})
+    needs: host-validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: neon
+            arch: arm64-neon
+            expect_dotprod: 'false'
+          - variant: neon-dotprod
+            arch: arm64-dotprod
+            expect_dotprod: 'true'
+    env:
+      NDK_VERSION: 27.2.12479018
+      NETWORK_FILE: ${{ needs.host-validation.outputs.network_file }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Download verified Tiki v9 network
+        uses: actions/download-artifact@v4
+        with:
+          name: tiki-network-v9
+          path: models
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK r27c
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "LLVM_BIN=$ANDROID_HOME/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+
+      - name: Configure Android ARM64 build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "models/${NETWORK_FILE}"
+          cmake -S . -B "build-android-${{ matrix.variant }}" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_SYSTEM_VERSION=24 \
+            -DTIKI_ARCH=${{ matrix.arch }} \
+            -DTIKI_EMBED_NETWORK=ON \
+            -DTIKI_EMBED_NETWORK_FILE="${GITHUB_WORKSPACE}/models/${NETWORK_FILE}" \
+            -DTIKI_BUILD_TESTS=OFF \
+            -DTIKI_BUILD_BENCHMARKS=OFF \
+            -DTIKI_STATIC=OFF \
+            -DCMAKE_EXE_LINKER_FLAGS='-Wl,-z,max-page-size=16384'
+
+      - name: Build Android engine
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DIR="build-android-${{ matrix.variant }}"
+          cmake --build "$BUILD_DIR" --target tiki_app --parallel 2
+          VERSION="$(sed -n 's/^#define ENGINE_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' engine/core/src/version.h)"
+          test -n "$VERSION"
+          mkdir -p dist
+          cp "$BUILD_DIR/engine/app/tiki" "dist/tiki-${VERSION}-android-arm64-${{ matrix.variant }}"
+          BINARY="dist/tiki-${VERSION}-android-arm64-${{ matrix.variant }}"
+          echo "ANDROID_BINARY=$BINARY" >> "$GITHUB_ENV"
+          echo "binary=$BINARY" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Android ELF, 16 KiB alignment, and SIMD instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$ANDROID_BINARY"
+          "$LLVM_BIN/llvm-readelf" -h "$BIN" | tee elf-header.txt
+          grep -q 'AArch64' elf-header.txt
+          grep -Eq 'Type:[[:space:]]+DYN[[:space:]]' elf-header.txt
+          grep -Eq 'Entry point address:[[:space:]]+0x[1-9a-fA-F][0-9a-fA-F]*' elf-header.txt
+
+          "$LLVM_BIN/llvm-readelf" -lW "$BIN" > elf-program-headers.txt
+          grep -Fq 'Requesting program interpreter: /system/bin/linker64' elf-program-headers.txt || {
+            echo 'Expected Android ARM64 interpreter /system/bin/linker64 not found.' >&2
+            cat elf-program-headers.txt >&2
+            exit 1
+          }
+          python3 - <<'PY'
+          import re
+          text = open('elf-program-headers.txt', encoding='utf-8').read()
+          loads = [line for line in text.splitlines() if re.match(r'\s*LOAD\s', line)]
+          assert loads, 'No PT_LOAD segments found'
+          aligns = [int(line.split()[-1], 16) for line in loads]
+          assert all(a >= 16384 and (a & (a - 1)) == 0 for a in aligns), f'PT_LOAD alignment below 16 KiB: {aligns}'
+          print('PT_LOAD alignment:', ', '.join(hex(a) for a in aligns))
+          PY
+
+          "$LLVM_BIN/llvm-readelf" -dW "$BIN" > elf-dynamic.txt
+          if grep -qi 'libc++_shared\.so' elf-dynamic.txt; then
+            echo 'Unexpected libc++_shared.so dependency (Tiki should remain C-only).' >&2
+            exit 1
+          fi
+
+          "$LLVM_BIN/llvm-objdump" -d "$BIN" > android-disassembly.txt
+          grep -Eiq '\bsqrdmulh\b|\bsmull\b|\bsmlal\b' android-disassembly.txt || {
+            echo 'Expected baseline AArch64 NEON arithmetic not found.' >&2
+            exit 1
+          }
+          if [[ '${{ matrix.expect_dotprod }}' == 'true' ]]; then
+            grep -Eiq '\bsdot\b' android-disassembly.txt || {
+              echo 'DotProd build does not contain SDOT.' >&2
+              exit 1
+            }
+          else
+            if grep -Eiq '\bsdot\b|\budot\b' android-disassembly.txt; then
+              echo 'Baseline NEON binary unexpectedly contains DotProd instructions.' >&2
+              exit 1
+            fi
+          fi
+          file "$BIN"
+          cat elf-dynamic.txt
+
+      - name: Upload Android ARM64 engine
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tiki-${{ steps.build.outputs.version }}-Android-ARM64-${{ matrix.variant }}
+          path: ${{ steps.build.outputs.binary }}
+          if-no-files-found: error
+          retention-days: 30
