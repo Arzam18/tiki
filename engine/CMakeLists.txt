@@ -39,13 +39,15 @@ endif()
 #     x86-64-avx512        x86-64-bmi2 + AVX-512 F/BW/DQ/VL
 #     x86-64-vnni512       + AVX-512 VNNI (Intel Ice Lake, Tiger Lake and later, AMD Zen 4 and later)
 #     x86-64-avx512icl     + the rest of Ice Lake's AVX-512 extensions
-#     native               the best of these the build machine runs (the default), general-64 on other CPUs
+#     arm64-neon           ARMv8-A Advanced SIMD (NEON)
+#     arm64-dotprod        ARMv8.2-A DotProd (SDOT)
+#     native               the best supported level on the build machine (ARM defaults to NEON)
 # The flags apply to the whole build, so a binary only runs on CPUs of its level. Every level gives the
 # same evaluations and bench (integer arithmetic, -ffp-contract=off: no fused multiply-adds changing a
 # floating point result, as AVX-512 implies FMA).
-set(TIKI_ARCH "native" CACHE STRING "Target CPU level, Stockfish's names (x86-64-bmi2, x86-64-vnni512, ...), or native")
+set(TIKI_ARCH "native" CACHE STRING "Target CPU level (x86 levels, arm64-neon, arm64-dotprod), or native")
 set(tiki_arches general-64 x86-64 x86-64-sse41-popcnt x86-64-avx2 x86-64-bmi2 x86-64-avxvnni x86-64-avx512 x86-64-vnni512
-                x86-64-avx512icl)
+                x86-64-avx512icl arm64-neon arm64-dotprod)
 set_property(CACHE TIKI_ARCH PROPERTY STRINGS native ${tiki_arches})
 set(tiki_pext_arches x86-64-bmi2 x86-64-avxvnni x86-64-avx512 x86-64-vnni512 x86-64-avx512icl)
 
@@ -59,6 +61,8 @@ set(tiki_flags_x86-64-avx512 ${tiki_flags_x86-64-bmi2} -mavx512f -mavx512bw -mav
 set(tiki_flags_x86-64-vnni512 ${tiki_flags_x86-64-avx512} -mavx512vnni)
 set(tiki_flags_x86-64-avx512icl ${tiki_flags_x86-64-vnni512} -mavx512ifma -mavx512vbmi -mavx512vbmi2
                                 -mavx512vpopcntdq -mavx512bitalg -mvpclmulqdq -mgfni -mvaes)
+set(tiki_flags_arm64-neon -march=armv8-a+simd)
+set(tiki_flags_arm64-dotprod -march=armv8.2-a+dotprod)
 
 # Whether this machine runs code built for 'arch': a program using the level's instructions, built with its
 # flags, runs (an unsupported instruction, or one the OS hasn't enabled, crashes it). For x86-64-bmi2 and
@@ -66,6 +70,18 @@ set(tiki_flags_x86-64-avx512icl ${tiki_flags_x86-64-vnni512} -mavx512ifma -mavx5
 # and slow (Stockfish picks x86-64-avx2 there too). The result is cached per level.
 include(CheckCSourceRuns)
 function(tiki_arch_runs arch out)
+    # ARM Android builds are cross-compiled on x86-64 runners. Never try to run target SIMD
+    # instructions or include x86 CPUID/intrinsic headers while checking these levels.
+    if (arch MATCHES "^arm64-")
+        if (NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND
+            NOT arch STREQUAL "arm64-dotprod")
+            set(${out} TRUE PARENT_SCOPE)
+        else()
+            set(${out} FALSE PARENT_SCOPE)
+        endif()
+        return()
+    endif()
+
     set(probe_x86-64-sse41-popcnt "__m128i v = _mm_max_epi32(_mm_set1_epi32(seed), _mm_setzero_si128());
     sink = _mm_cvtsi128_si32(v) + (int) _mm_popcnt_u64((unsigned long long) seed);")
     set(probe_x86-64-avx2 "__m256i v = _mm256_add_epi32(_mm256_set1_epi32(seed), _mm256_set1_epi32(seed));
@@ -108,7 +124,10 @@ int main(void) {
     set(${out} ${${name}} PARENT_SCOPE)
 endfunction()
 
-if (TIKI_ARCH STREQUAL "native" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$")
+if (TIKI_ARCH STREQUAL "native" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(TIKI_ARCH_USED arm64-neon)
+    set(TIKI_ARCH_RUNS_HERE TRUE)
+elseif (TIKI_ARCH STREQUAL "native" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$")
     set(TIKI_ARCH_USED general-64)
     set(TIKI_ARCH_RUNS_HERE TRUE)
 elseif (TIKI_ARCH STREQUAL "native")
