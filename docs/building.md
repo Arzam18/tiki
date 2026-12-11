@@ -19,7 +19,7 @@ test runs `tiki`, so it's skipped unless `TIKI_EVALFILE` is set or a network is 
 | CMake option | |
 |---|---|
 | `-DTIKI_EMBED_NETWORK=ON` | builds a network into `tiki`, so it runs with no `.nnue` file: the newest in `models/` by the date in its name, or `-DTIKI_EMBED_NETWORK_FILE=<path>`. The binary grows by the network's size and evaluates exactly as with the file. |
-| `-DTIKI_ARCH=<level>` | the CPU level, Stockfish's names and flags: `native` (default, the best the building machine runs), `general-64` (plain C), `x86-64`, `x86-64-sse41-popcnt`, `x86-64-avx2`, `x86-64-bmi2`, `x86-64-avxvnni`, `x86-64-avx512`, `x86-64-vnni512`, `x86-64-avx512icl`. See below. |
+| `-DTIKI_ARCH=<level>` | the CPU level, Stockfish's names and flags: `native` (default, the best the building machine runs), `general-64` (plain C), `x86-64`, `x86-64-sse41-popcnt`, `x86-64-avx2`, `x86-64-bmi2`, `x86-64-avxvnni`, `x86-64-avx512`, `x86-64-vnni512`, `x86-64-avx512icl`, `arm64-neon`, `arm64-dotprod`. See below. |
 | `-DTIKI_TUNE=ON` | the tunable search parameters become UCI options, for SPSA ([testing.md](testing.md#spsa-tuning)) |
 | `-DTIKI_SEARCH_STATS=ON` | counts move ordering statistics, printed by `bench` |
 | `-DTIKI_SANITIZE=address,undefined` | sanitizers (or `thread`) |
@@ -42,6 +42,8 @@ before it. The flags apply to the whole build, so a binary runs only on CPUs of 
 | `x86-64-avx512` | `x86-64-bmi2` + AVX-512 F/BW/DQ/VL | AVX-512 |
 | `x86-64-vnni512` | AVX-512 VNNI (Intel Ice Lake, Tiger Lake and later, AMD Zen 4 and later) | AVX-512 with VNNI |
 | `x86-64-avx512icl` | the rest of Ice Lake's AVX-512 extensions | AVX-512 with VNNI |
+| `arm64-neon` | ARMv8-A Advanced SIMD (NEON) | 128-bit NEON accumulator, dense layers and output dot products |
+| `arm64-dotprod` | ARMv8.2-A DotProd (SDOT) | NEON plus SDOT for signed-int8 NNUE dot products |
 
 `native` tries the levels from the top on the building machine (a test program per level) and takes the first
 that runs; on an AMD CPU before Zen 3 it stops at `x86-64-avx2`, as PEXT is slow there. Every level gives exactly
@@ -53,6 +55,26 @@ through function pointers in the move generator.
 
 Without a built-in network, tiki needs one at startup: set `TIKI_EVALFILE` to a `.nnue` file, or use the
 `EvalFile` option. Its default is the network in use; for a built-in one that's its name, which selects it again.
+
+
+## Android ARM64
+
+The Android workflow builds two Bionic PIE executables with the Android NDK r27c (API 24):
+
+- `TIKI_ARCH=arm64-neon`: portable ARMv8-A Advanced SIMD, for 64-bit Android devices.
+- `TIKI_ARCH=arm64-dotprod`: ARMv8.2-A with SDOT, for devices that advertise the DotProd CPU feature.
+
+Both variants embed a format-version-9 Tiki network. If the checked-out source has no compatible `models/*.nnue`,
+the workflow fetches the network from the official Tiki v0.0.9 release package and verifies the package checksum
+before extracting it. That fallback is the v0.0.9 release network; a compatible network already present in `models/`
+is preferred. The two binaries are separate: do not install the DotProd build on a device without DotProd support.
+
+The Android build uses `-Wl,-z,max-page-size=16384`, checks for `/system/bin/linker64`, and verifies that the
+baseline binary contains NEON arithmetic without SDOT while the DotProd binary contains SDOT. It does not link
+`libc++_shared.so` (Tiki is C). Cross-compiled tests are built only when requested; they are not run on the x86-64
+GitHub runner.
+
+Run `.github/workflows/android.yml` manually in GitHub Actions to produce both artifacts.
 
 ## Windows
 
