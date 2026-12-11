@@ -854,6 +854,10 @@ static inline_always void search_pop_move(board_t* board, search_state_t* search
  * the true score is on that side of it (an exact score, a lower bound above the eval or an upper
  * bound below it). Not mate scores, which aren't an estimate of the position.
  */
+int fifty_move_scaled(int eval, int fifty_move) {
+    return eval * (FIFTY_MOVE_EVAL_SCALE - (fifty_move > 0 ? fifty_move : 0)) / FIFTY_MOVE_EVAL_SCALE;
+}
+
 int adjusted_eval(int eval, const tt_info_t* tt) {
     if (tt == NULL || tt->type == tt_none || is_mate_score(tt->score)) return eval;
     if (tt->type == tt_exact || (tt->type == tt_beta && tt->score > eval) || (tt->type == tt_alpha && tt->score < eval))
@@ -942,7 +946,8 @@ static int quiescence_node(int alpha, int beta, board_t* board, search_state_t* 
         raw_eval = tt_hit && tt.eval != TT_EVAL_NONE ? tt.eval : evaluation(board, &search_state->nnue);
         if (!tt_hit) tt_save(board->hash, tt_none, 0, ply, 0, 0, raw_eval);
         best_score = VERIFY_PLAIN ? raw_eval
-                                  : adjusted_eval(raw_eval + eval_correction(board, search_state), tt_hit ? &tt : NULL);
+                                  : adjusted_eval(fifty_move_scaled(raw_eval + eval_correction(board, search_state),
+                                                                    board->fifty_move), tt_hit ? &tt : NULL);
         if (best_score >= beta)
             return VERIFY_PLAIN ? best_score
                                 : (int) (((int64_t) best_score * (1024 - QS_STAND_PAT_BLEND) + (int64_t) beta * QS_STAND_PAT_BLEND) / 1024);
@@ -1285,11 +1290,12 @@ static move_t picker_next(move_picker_t* picker) {
  * thread the search is unchanged (the step size is tuned for it).
  */
 static inline_always void learn_correction(search_state_t* search_state, int side, const int indices[CORR_TABLES],
-                                           int depth, int score, int raw_eval, int corrected_eval,
+                                           int depth, int score, int raw_eval, int corrected_eval, int fifty_move,
                                            tt_entry_type bound, move_t best_move) {
     if (is_mate_score(score)) return;
     if (best_move && (get_capture_flag(best_move) || get_promoted_piece(best_move))) return;
-    if (search_state->corr_shared) corrected_eval = raw_eval + correction_at(search_state, side, indices);
+    if (search_state->corr_shared)
+        corrected_eval = fifty_move_scaled(raw_eval + correction_at(search_state, side, indices), fifty_move);
     if (bound == tt_beta && score <= corrected_eval) return;
     if (bound == tt_alpha && score >= corrected_eval) return;
     update_correction_at(search_state, side, indices, depth, score - corrected_eval);
@@ -1437,7 +1443,7 @@ static void verify_compare(verify_feature_t feature, int depth, int alpha, int b
 }
 
 /**
- * A node-level depth change (IIR): the node searched with it and without it
+ * A node-level depth change (IIR, the check extension): the node searched with it and without it
  * ('feature' skipped at this node), the shallower one first so the deeper one's TT entry doesn't
  * cut the other off. 'depth' is the node's as its parent gave it. Changed if the two results fall
  * differently against the window.
@@ -1482,7 +1488,7 @@ static void verify_both_ways(verify_feature_t feature, int decision_depth, bool 
  * late move's child is a cut node (it should fail high, so the move fails low here), and the null
  * move's child and its verification aren't. LMR reduces more in a cut node (lmr_reduction).
  *
- * In order: draws and the ply limit, the TT (a cutoff outside the PV), qsearch
+ * In order: draws and the ply limit, the check extension, the TT (a cutoff outside the PV), qsearch
  * at depth 0, the tablebases, IIR, the static eval (corrected, then adjusted by the TT score), the
  * node's pruning (reverse futility, null move, ProbCut), singular extensions, then the moves best
  * first with their pruning (late move, SEE, futility, history), LMR and PVS. The result is saved to
@@ -1522,7 +1528,7 @@ static int negamax_node(int alpha,
 
     /* Whether this node is on the previous iteration's PV, set by the parent for this node only. */
     const bool follow_pv = search_state->follow_pv;
-    /* The depth the parent gave, before IIR (node-level checks search again from it). */
+    /* The depth the parent gave, before the check extension and IIR (node-level checks search again from it). */
     const int depth_param = depth;
     (void) depth_param;
 
@@ -1552,8 +1558,11 @@ static int negamax_node(int alpha,
      * (pv_length and pv_table are read at ply + 1). */
     if (search_state->ply >= MAX_PLY - 1) return evaluation(board, &search_state->nnue);
 
-    /* No check extension: a check at the horizon goes to the qsearch, which searches every evasion
-     * in check (it doesn't stand pat), so a mate there is still found. */
+    /* Extend checks before the depth 0 test, so a check at the horizon is searched rather than
+     * going straight to qsearch. Only below ply 2 * root depth, as the singular extensions: a long
+     * series of checks otherwise extends the line ply after ply (in endgames 44% of the nodes were
+     * past the nominal depth). Beyond it a check at the horizon goes to qsearch, which searches
+     * every evasion in check (it doesn't stand pat), so a mate there is still found. */
     bool in_check = side_in_check(board);
 
     /* A singular extension search of this node without the TT move (see below). Its result isn't
@@ -1561,6 +1570,7 @@ static int negamax_node(int alpha,
      * extension: moves that give check are reduced less instead (lmr_reduction). */
     const move_t excluded_move = search_state->excluded_moves[search_state->ply];
 
+    /* Probed with the extended depth, the same depth the node is saved with. */
     bool is_pv_node = beta - alpha > 1;
     const int alpha_orig = alpha;
     tt_info_t tt;
@@ -1610,7 +1620,8 @@ static int negamax_node(int alpha,
 
     /* Not meaningful in check, every move is searched there anyway. The network's eval is taken
      * from the TT when it's there ('raw_eval', what's saved), corrected by the correction history
-     * ('corrected_eval', learnt from below), then replaced by the TT score when its bound says the
+     * ('corrected_eval', learnt from below) and scaled by the fifty-move count (fifty_move_scaled), then
+     * replaced by the TT score when its bound says the
      * true score is on that side of it (adjusted_eval). The correction is looked up in check too: its
      * size also sets how much late moves are reduced (lmr_reduction). */
     int raw_eval = TT_EVAL_NONE;
@@ -1622,7 +1633,7 @@ static int negamax_node(int alpha,
         raw_eval = tt_hit && tt.eval != TT_EVAL_NONE ? tt.eval : evaluation(board, &search_state->nnue);
         /* A new position's eval is saved straight away, nodes pruned before their search keep it. */
         if (!tt_hit && !excluded_move) tt_save(board->hash, tt_none, 0, search_state->ply, 0, 0, raw_eval);
-        corrected_eval = raw_eval + correction;
+        corrected_eval = VERIFY_PLAIN ? raw_eval : fifty_move_scaled(raw_eval + correction, board->fifty_move);
     }
     const int static_eval = in_check ? -INF : VERIFY_PLAIN ? corrected_eval : adjusted_eval(corrected_eval, tt_hit ? &tt : NULL);
 
@@ -2083,7 +2094,7 @@ static int negamax_node(int alpha,
                 if (!excluded_move) {
                     tt_save(board->hash, tt_beta, depth, search_state->ply, score, mv, raw_eval);
                     if (!in_check) learn_correction(search_state, board->side, corr_idx, depth, score, raw_eval,
-                                                    corrected_eval, tt_beta, mv);
+                                                    corrected_eval, board->fifty_move, tt_beta, mv);
                 }
                 /* A quiet best move updates the quiet history (quiet_history_update) and becomes the
                  * killer. */
@@ -2143,18 +2154,18 @@ static int negamax_node(int alpha,
     if (alpha > alpha_orig) {
         tt_save(board->hash, tt_exact, depth, search_state->ply, best_score, best_move, raw_eval);
         if (!in_check) learn_correction(search_state, board->side, corr_idx, depth, best_score, raw_eval,
-                                        corrected_eval, tt_exact, best_move);
+                                        corrected_eval, board->fifty_move, tt_exact, best_move);
     } else {
         tt_save(board->hash, tt_alpha, depth, search_state->ply, best_score, 0, raw_eval);
         if (!in_check) learn_correction(search_state, board->side, corr_idx, depth, best_score, raw_eval,
-                                        corrected_eval, tt_alpha, 0);
+                                        corrected_eval, board->fifty_move, tt_alpha, 0);
     }
 
     return best_score;
 }
 
 /* The root's search (a PV node, so not a cut node), also the tests'. Its depth is the root depth
- * (the singular extensions and LMR's deeper re-search are bounded by it), as aspiration_search sets it. */
+ * (singular and check extensions are bounded by it), as aspiration_search sets it. */
 int negamax(int alpha, int beta, int depth, board_t* board, search_state_t* search_state, limits_t* limits) {
     search_state->root_depth = (uint8_t) depth;
     return negamax_node(alpha, beta, depth, false, board, search_state, limits);
@@ -2268,7 +2279,10 @@ static search_helper_t* allocate_helpers(int count) {
 #if defined(_WIN32)
     return _aligned_malloc(size, 64);
 #else
-    return aligned_alloc(64, size);
+    /* posix_memalign is available on Android API 24; aligned_alloc is API 28+. */
+    void* memory = NULL;
+    if (posix_memalign(&memory, 64, size) != 0) return NULL;
+    return memory;
 #endif
 }
 

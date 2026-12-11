@@ -15,7 +15,9 @@ static transposition_node_t* allocate_table(size_t entries) {
 #if defined(_WIN32)
     transposition_node_t* table = _aligned_malloc(bytes, 64);
 #else
-    transposition_node_t* table = aligned_alloc(64, bytes);
+    /* posix_memalign is available on Android API 24; aligned_alloc is API 28+. */
+    void* memory = NULL;
+    transposition_node_t* table = posix_memalign(&memory, 64, bytes) == 0 ? memory : NULL;
 #endif
     if (table != NULL) memset(table, 0, bytes);
     return table;
