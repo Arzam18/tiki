@@ -235,8 +235,7 @@ int nnue_evaluate(const board_t* board);
 /* Changes whenever the network is replaced (nnue_allocate, nnue_load), so caches built for the old one are rebuilt. */
 uint32_t nnue_generation(void);
 
-/* The accumulator and layer stack code compiled in (TIKI_ARCH): "avx512-vnni", "avx512", "avx-vnni", "avx2",
- * "ssse3", "sse2" or "scalar". */
+/* The accumulator and layer stack code compiled in (TIKI_ARCH): "neon-dotprod", "neon", an x86 SIMD level, or "scalar". */
 const char* nnue_simd(void);
 
 /* The piece count part of the output bucket, for 'pieces' pieces (kings included, so at least 2). */

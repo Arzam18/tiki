@@ -5,7 +5,9 @@
 
 #include "nnue.h"
 
-#if defined(__SSE2__) && !defined(TIKI_NO_SIMD)
+#if defined(__aarch64__) && !defined(TIKI_NO_SIMD)
+#include <arm_neon.h>
+#elif defined(__SSE2__) && !defined(TIKI_NO_SIMD)
 #include <immintrin.h>
 #endif
 
@@ -439,6 +441,88 @@ static inline int32_t output_sum_scalar(const uint8_t* a, int bucket) {
 
 /* Plain C (TIKI_ARCH general-64), below. */
 
+#elif defined(__aarch64__)
+
+/*
+ * AArch64 Advanced SIMD (NEON), 128-bit vectors. The NNUE layout groups four inputs for each output
+ * unit, so a 16-byte weight vector represents four independent four-byte dot products. The baseline
+ * implementation widens products to int16 and pairwise-adds them without saturation; the optional
+ * arm64-dotprod build replaces that exact operation with SDOT. All accumulator and activation
+ * arithmetic remains bit-identical to the scalar implementation.
+ */
+#define NNUE_VEC_BYTES 16
+#define NNUE_SIMD_NAME "neon"
+typedef int8x16_t vec_t;
+#define vec_load(p) vld1q_s8((const int8_t*) (p))
+#define vec_store(p, v) vst1q_s8((int8_t*) (p), (v))
+#define vec_add_16(a, b) vreinterpretq_s8_s16(vaddq_s16(vreinterpretq_s16_s8(a), vreinterpretq_s16_s8(b)))
+#define vec_sub_16(a, b) vreinterpretq_s8_s16(vsubq_s16(vreinterpretq_s16_s8(a), vreinterpretq_s16_s8(b)))
+#define vec_max_16(a, b) vreinterpretq_s8_s16(vmaxq_s16(vreinterpretq_s16_s8(a), vreinterpretq_s16_s8(b)))
+#define vec_min_16(a, b) vreinterpretq_s8_s16(vminq_s16(vreinterpretq_s16_s8(a), vreinterpretq_s16_s8(b)))
+#define vec_slli_16(a, n) vreinterpretq_s8_s16(vshlq_n_s16(vreinterpretq_s16_s8(a), n))
+#define vec_mulhrs_16 tiki_neon_mulhrs_16
+#define vec_set1_16(x) vreinterpretq_s8_s16(vdupq_n_s16((int16_t) (x)))
+#define vec_set1_32(x) vreinterpretq_s8_s32(vdupq_n_s32((int32_t) (x)))
+#define vec_zero() vreinterpretq_s8_s32(vdupq_n_s32(0))
+#define vec_add_32(a, b) vreinterpretq_s8_s32(vaddq_s32(vreinterpretq_s32_s8(a), vreinterpretq_s32_s8(b)))
+#define vec_hsum_32(v) vaddvq_s32(vreinterpretq_s32_s8(v))
+#define vec_packus_16 tiki_neon_packus_16
+#define vec_positive_32 tiki_neon_positive_32
+#define NNUE_TILE_REGISTERS 8
+
+static inline vec_t tiki_neon_mulhrs_16(vec_t a, vec_t b) {
+    return vreinterpretq_s8_s16(vqrdmulhq_s16(vreinterpretq_s16_s8(a), vreinterpretq_s16_s8(b)));
+}
+
+static inline vec_t tiki_neon_packus_16(vec_t a, vec_t b) {
+    const uint8x8_t lo = vqmovun_s16(vreinterpretq_s16_s8(a));
+    const uint8x8_t hi = vqmovun_s16(vreinterpretq_s16_s8(b));
+    return vreinterpretq_s8_u8(vcombine_u8(lo, hi));
+}
+
+static inline unsigned tiki_neon_positive_32(vec_t v) {
+    const uint32x4_t cmp = vcgtq_s32(vreinterpretq_s32_s8(v), vdupq_n_s32(0));
+    uint32_t lanes[4];
+    vst1q_u32(lanes, cmp);
+    return (lanes[0] != 0) | ((lanes[1] != 0) << 1) | ((lanes[2] != 0) << 2) | ((lanes[3] != 0) << 3);
+}
+
+static inline vec_t vec_load_u8_16(const uint8_t* p) {
+    return vreinterpretq_s8_s16(vmovl_u8(vld1_u8(p)));
+}
+
+#if defined(__ARM_FEATURE_DOTPROD)
+#undef NNUE_SIMD_NAME
+#define NNUE_SIMD_NAME "neon-dotprod"
+#define NNUE_VNNI /* SDOT has the same independent-lane dot-product semantics as VNNI. */
+static inline vec_t vec_dpbusd(vec_t sum, vec_t x, vec_t w) {
+    const int32x4_t dot = vdotq_s32(vreinterpretq_s32_s8(sum), x, w);
+    return vreinterpretq_s8_s32(dot);
+}
+#else
+/* Four outputs per vector: widen products, sum each pair, then combine the two pairs for each unit. */
+static inline vec_t vec_dpbusd(vec_t sum, vec_t x, vec_t w) {
+    const int16x8_t lo_products = vmull_s8(vget_low_s8(x), vget_low_s8(w));
+    const int16x8_t hi_products = vmull_s8(vget_high_s8(x), vget_high_s8(w));
+    const int32x4_t lo_pairs = vpaddlq_s16(lo_products);
+    const int32x4_t hi_pairs = vpaddlq_s16(hi_products);
+    const int32x2_t sums01 = vpadd_s32(vget_low_s32(lo_pairs), vget_high_s32(lo_pairs));
+    const int32x2_t sums23 = vpadd_s32(vget_low_s32(hi_pairs), vget_high_s32(hi_pairs));
+    const int32x4_t dot = vcombine_s32(sums01, sums23);
+    return vreinterpretq_s8_s32(vaddq_s32(vreinterpretq_s32_s8(sum), dot));
+}
+#endif
+
+/* Eight unsigned activation bytes widened to signed int16, then pairwise products into four int32 lanes. */
+static inline vec_t vec_dpwssd(vec_t sum, vec_t x, vec_t w) {
+    const int16x8_t a = vreinterpretq_s16_s8(x);
+    const int16x8_t b = vreinterpretq_s16_s8(w);
+    const int32x4_t lo = vmull_s16(vget_low_s16(a), vget_low_s16(b));
+    const int32x4_t hi = vmull_s16(vget_high_s16(a), vget_high_s16(b));
+    const int32x4_t pairs = vpaddq_s32(lo, hi);
+    return vreinterpretq_s8_s32(vaddq_s32(vreinterpretq_s32_s8(sum), pairs));
+}
+
 #elif defined(__AVX512BW__)
 
 #define NNUE_VEC_BYTES 64
@@ -665,6 +749,7 @@ static inline vec_t capped_y(const int16_t* values) {
  * groups' first and stored together (8 entries, of which the first nonzero_counts[mask] are kept: the next store
  * starts there, so the list needs room for NNUE_GROUPS + 8). Both tables are built by the compiler.
  */
+#if !defined(__aarch64__)
 #define NZ_BIT(m, k) (((m) >> (k)) & 1u)
 #define NZ_COUNT(m) (NZ_BIT(m, 0) + NZ_BIT(m, 1) + NZ_BIT(m, 2) + NZ_BIT(m, 3) + NZ_BIT(m, 4) + NZ_BIT(m, 5) + \
                      NZ_BIT(m, 6) + NZ_BIT(m, 7))
@@ -676,12 +761,21 @@ static inline vec_t capped_y(const int16_t* values) {
 #define NZ_256(f) NZ_64(f, 0u), NZ_64(f, 64u), NZ_64(f, 128u), NZ_64(f, 192u)
 static const uint64_t nonzero_offsets[256] = {NZ_256(NZ_OFFSETS)};
 static const uint8_t nonzero_counts[256] = {NZ_256(NZ_COUNT)};
+#endif
 
 /* Appends the groups 'first' + the set bits of 'mask' (8 bits) to groups[count...], returns the new count. */
 static inline int append_groups(uint16_t* groups, int count, unsigned mask, int first) {
+#if defined(__aarch64__)
+    /* The NEON mask has four 32-bit lanes at a time; only append set bits, in input order. */
+    for (int bit = 0; bit < 8; bit++) {
+        if (mask & (1u << bit)) groups[count++] = (uint16_t) (first + bit);
+    }
+    return count;
+#else
     const __m128i offsets = _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i*) &nonzero_offsets[mask]), _mm_setzero_si128());
     _mm_storeu_si128((__m128i*) (groups + count), _mm_add_epi16(_mm_set1_epi16((int16_t) first), offsets));
     return count + nonzero_counts[mask];
+#endif
 }
 
 /* One perspective's inputs into 'in', its nonzero groups appended to groups[count...] (the first of them is group
